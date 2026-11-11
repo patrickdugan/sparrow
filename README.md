@@ -6,6 +6,16 @@ More information (and release binaries) can be found at https://sparrowwallet.co
 
 ![Sparrow Wallet](https://sparrowwallet.com/assets/images/control-your-sends.png)
 
+## This fork: Nova light mode
+
+This fork verifies an Electrum server's block headers from a Nova folding proof of the header chain, rather than from the compiled-in checkpoints alone. It also cross-references the proof with those checkpoints, with the server's headers and merkle proofs, and optionally with a Utreexo node (Floresta or utreexod).
+
+A genesis-anchored testnet4 proof (heights 0 to 158,970, 13 KB) is bundled. See [docs/nova-light-mode.md](docs/nova-light-mode.md) for:
+
+- the design and trust model;
+- how to build the `btc-header-fold` verifier;
+- the tests.
+
 ## Building
 
 To clone this project, use

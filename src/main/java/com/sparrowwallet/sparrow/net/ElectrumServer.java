@@ -26,6 +26,10 @@ import com.sparrowwallet.sparrow.io.Server;
 import com.sparrowwallet.sparrow.net.cormorant.Cormorant;
 import com.sparrowwallet.sparrow.net.cormorant.bitcoind.CormorantBitcoindException;
 import com.sparrowwallet.sparrow.net.cormorant.bitcoind.CormorantBitcoindUnsupportedException;
+import com.sparrowwallet.sparrow.net.nova.NovaAnchor;
+import com.sparrowwallet.sparrow.net.nova.NovaLightMode;
+import com.sparrowwallet.sparrow.net.nova.NovaVerificationException;
+import com.sparrowwallet.sparrow.net.nova.UtreexoCrossCheck;
 import com.sparrowwallet.sparrow.paynym.PayNym;
 import com.sparrowwallet.sparrow.paynym.PayNymService;
 import javafx.application.Platform;
@@ -91,6 +95,9 @@ public class ElectrumServer {
     static final Set<String> reorgInvalidatedScriptHashes = ConcurrentHashMap.newKeySet();
 
     static volatile HeaderStore headerStore;
+
+    //The Nova anchor established for this session in Nova light mode, which header verification stands on in place of the compiled-in checkpoints
+    static volatile ChainAnchor novaAnchor;
 
     //Not the ElectrumServer class monitor that getTransport() uses: a store load or re-walk would then block every transport acquisition for its duration
     private static final Object headerStoreLock = new Object();
@@ -608,7 +615,7 @@ public class ElectrumServer {
      */
     private static boolean checkStoredProofs(Wallet wallet, WalletSyncLock walletSyncLock) throws ServerException {
         if(walletSyncLock.storedProofsFromHeight == null) {
-            int startHeight = Network.get().getHeaderCheckpoints().getMaxHeight() + 1;
+            int startHeight = getChainAnchor().getMaxHeight() + 1;
             Integer storedHeight = wallet.getStoredBlockHeight();
             walletSyncLock.storedProofsFromHeight = storedHeight == null ? startHeight : Math.max(startHeight, storedHeight - MAX_REORG_DEPTH + 1);
         }
@@ -1553,7 +1560,7 @@ public class ElectrumServer {
      * session cache. The one header path worth batching: a range averages a difficulty period, and a restore can touch dozens while the user waits.
      */
     void prefetchVerifiedHeaders(Collection<Integer> heights) throws ServerException {
-        HeaderCheckpoints checkpoints = Network.get().getHeaderCheckpoints();
+        ChainAnchor checkpoints = getChainAnchor();
         Set<Integer> subCheckpointHeights = new TreeSet<>();
         for(int height : heights) {
             if(height > 0 && height <= checkpoints.getMaxHeight() && !verifiedHistoricalHeaders.containsKey(height)) {
@@ -1736,14 +1743,16 @@ public class ElectrumServer {
     static HeaderStore getHeaderStore() throws ServerException {
         try {
             HeaderStore store = headerStore;
-            if(store != null && store.isIntact()) {
+            ChainAnchor anchor = getChainAnchor();
+            if(store != null && store.getAnchor() == anchor && store.isIntact()) {
                 return store;
             }
 
             synchronized(headerStoreLock) {
-                //A loaded store outlives the connection, so its file may have been removed or truncated underneath it since it was read
-                if(headerStore == null || !headerStore.isIntact()) {
-                    headerStore = HeaderStore.load(Network.get().getHeaderCheckpoints());
+                //A loaded store outlives the connection, so its file may have been removed or truncated underneath it since it was read. A store
+                //standing on another anchor than the current one - the compiled checkpoints before a Nova anchor was established - is replaced
+                if(headerStore == null || headerStore.getAnchor() != getChainAnchor() || !headerStore.isIntact()) {
+                    headerStore = HeaderStore.load(getChainAnchor());
                 }
 
                 return headerStore;
@@ -1875,7 +1884,7 @@ public class ElectrumServer {
         }
 
         List<BlockHeader> segment = candidate.subList(forkHeight - startHeight + 1, count);
-        HeaderChainState candidateState = store.chainStateAt(forkHeight);
+        HeaderValidator candidateState = store.chainStateAt(forkHeight);
         for(BlockHeader header : segment) {
             candidateState.add(header);
         }
@@ -1929,7 +1938,7 @@ public class ElectrumServer {
      * reported as a refusal. Heights above the last pin are served from the store, and those below it by hash linkage to a pin.
      */
     public BlockHeader getVerifiedHeader(int height) throws ServerException {
-        HeaderCheckpoints checkpoints = Network.get().getHeaderCheckpoints();
+        ChainAnchor checkpoints = getChainAnchor();
         if(height > checkpoints.getMaxHeight()) {
             HeaderStore store = getHeaderStore();
             try {
@@ -2012,7 +2021,7 @@ public class ElectrumServer {
     private static BlockHeader verifyAndCacheRange(int startHeight, int count, BlockHeaders chunk) {
         int anchorHeight = startHeight + count - 1;
         BlockHeader anchor = verifiedHistoricalHeaders.get(anchorHeight);
-        Sha256Hash anchorHash = anchor != null ? anchor.getHash() : Network.get().getHeaderCheckpoints().getHash(anchorHeight);
+        Sha256Hash anchorHash = anchor != null ? anchor.getHash() : getChainAnchor().getHash(anchorHeight);
         List<BlockHeader> headers = getLinkedHeaders(chunk, count, anchorHash);
         if(headers == null) {
             return null;
@@ -2079,7 +2088,7 @@ public class ElectrumServer {
         }
 
         ChainTip announced = AppServices.getAnnouncedTip();
-        return announced == null || announced.height() >= Network.get().getHeaderCheckpoints().getMaxHeight();
+        return announced == null || announced.height() >= getChainAnchor().getMaxHeight();
     }
 
     /**
@@ -2087,7 +2096,99 @@ public class ElectrumServer {
      * Turned off with verification itself, or a public server would still be rejected for lacking a call nothing is going to make.
      */
     static boolean isVerificationMandatory() {
-        return Config.get().isVerifyTransactions() && Config.get().getServerType() == ServerType.PUBLIC_ELECTRUM_SERVER && Network.get() == Network.MAINNET;
+        return (Config.get().isVerifyTransactions() && Config.get().getServerType() == ServerType.PUBLIC_ELECTRUM_SERVER && Network.get() == Network.MAINNET)
+                || isNovaLightMode();
+    }
+
+    /**
+     * Whether this session verifies against a Nova proof of the header chain (Nova light mode): configured, with transaction verification on, on an
+     * Electrum server rather than the user's own Bitcoin Core, and on a network the proof circuits cover. Verification is then mandatory on any server.
+     */
+    public static boolean isNovaLightMode() {
+        return Config.get().isNovaLightMode() && Config.get().isVerifyTransactions() && Config.get().getServerType() != ServerType.BITCOIN_CORE
+                && NovaLightMode.isSupported(Network.get());
+    }
+
+    /**
+     * What header verification stands on this session: the established Nova anchor in Nova light mode, otherwise the compiled-in checkpoints.
+     */
+    public static ChainAnchor getChainAnchor() {
+        ChainAnchor anchor = novaAnchor;
+        if(anchor != null && isNovaLightMode()) {
+            return anchor;
+        }
+
+        return ChainAnchor.of(Network.get().getHeaderCheckpoints());
+    }
+
+    /**
+     * Verifies the configured Nova proof (once a session), ties it to the connected server's headers and installs the resulting anchor, dropping the
+     * store and the session's linkage cache built on the previous one. A server whose headers do not match the proven chain cannot be used.
+     */
+    static NovaAnchor establishNovaAnchor() throws ServerException {
+        NovaAnchor.HeaderSource source = (startHeight, count) -> {
+            BlockHeaders chunk = electrumServerRpc.getBlockHeadersChunk(getTransport(), startHeight, count);
+            if(chunk.count != count) {
+                throw new VerificationException("Server returned " + chunk.count + " of " + count + " headers from height " + startHeight);
+            }
+            byte[] bytes = Utils.hexToBytes(chunk.hex);
+            return IntStream.range(0, count).mapToObj(i -> new BlockHeader(bytes, i * HeaderStore.HEADER_LENGTH)).toList();
+        };
+
+        NovaAnchor anchor;
+        try {
+            anchor = NovaLightMode.establish(Network.get(), source);
+        } catch(NovaVerificationException e) {
+            throw new ServerException("Nova light mode: " + e.getMessage(), e);
+        }
+
+        installChainAnchor(anchor);
+        return anchor;
+    }
+
+    static void installChainAnchor(ChainAnchor anchor) {
+        synchronized(headerSyncLock) {
+            synchronized(headerStoreLock) {
+                novaAnchor = anchor;
+                headerStore = null;
+                verifiedHistoricalHeaders.clear();
+            }
+        }
+    }
+
+    /**
+     * Cross-references the verified chain with the configured Utreexo node, off the connection thread: the node's block hashes at the proven tip and
+     * at the verified store tip must be the ones verified here, and its accumulator roots are logged against the block they were reported at.
+     */
+    static void crossCheckUtreexo(NovaAnchor anchor) {
+        String utreexoServer = Config.get().getUtreexoServer();
+        if(utreexoServer == null || utreexoServer.isBlank()) {
+            return;
+        }
+
+        Thread thread = new Thread(() -> {
+            try {
+                ChainTip storeTip = getStoreTip();
+                HeaderStore store = getHeaderStore();
+                UtreexoCrossCheck.Result result = UtreexoCrossCheck.forUrl(utreexoServer).crossCheck(anchor.getProvenHeight(), anchor.getProvenHash(), storeTip.height(), height -> {
+                    try {
+                        return store.getHash(height);
+                    } catch(IOException e) {
+                        return null;
+                    }
+                });
+                if(result.isConsistent()) {
+                    log.info("Utreexo cross-check: " + result);
+                } else {
+                    log.warn("Utreexo cross-check found disagreement: " + result);
+                    Platform.runLater(() -> EventManager.get().post(new StatusEvent("Warning: the Utreexo node disagrees with the Nova-verified chain", 120)));
+                }
+            } catch(Exception e) {
+                log.warn("Utreexo cross-check failed: " + e.getMessage());
+            }
+        }, "UtreexoCrossCheck");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public Map<Sha256Hash, BlockTransaction> getTransactions(Wallet wallet, Map<BlockTransactionHash, Transaction> references, Map<Integer, BlockHeader> blockHeaderMap) throws ServerException {
@@ -3164,7 +3265,7 @@ public class ElectrumServer {
             return tipError;
         }
 
-        int maxCheckpointHeight = Network.get().getHeaderCheckpoints().getMaxHeight();
+        int maxCheckpointHeight = getChainAnchor().getMaxHeight();
         if(tipReachedCheckpoints && tip.height < maxCheckpointHeight) {
             return "Announced block header tip at height " + tip.height + " is below the last verified checkpoint at height " + maxCheckpointHeight
                     + ", which the connected server has already announced a tip above";
@@ -3202,7 +3303,7 @@ public class ElectrumServer {
         lastTipReceivedAt = System.currentTimeMillis();
         staleTipWarned = false;
         invalidTipWarned = false;
-        if(height >= Network.get().getHeaderCheckpoints().getMaxHeight()) {
+        if(height >= getChainAnchor().getMaxHeight()) {
             tipReachedCheckpoints = true;
         }
     }
@@ -3444,9 +3545,14 @@ public class ElectrumServer {
                             if(tipError != null) {
                                 throw new ServerException(tipError);
                             }
+                            if(isNovaLightMode()) {
+                                NovaAnchor anchor = establishNovaAnchor();
+                                Platform.runLater(() -> EventManager.get().post(new StatusEvent("Nova light mode: " + anchor.describe(), 30)));
+                                crossCheckUtreexo(anchor);
+                            }
                             if(isVerificationMandatory()) {
                                 //A server below the last pinned header cannot serve the header sync, and would report every proof as refused
-                                int maxCheckpointHeight = Network.get().getHeaderCheckpoints().getMaxHeight();
+                                int maxCheckpointHeight = getChainAnchor().getMaxHeight();
                                 if(tip.height < maxCheckpointHeight) {
                                     throw new ServerException("Server is at height " + tip.height + ", below the last verified checkpoint at height " + maxCheckpointHeight);
                                 }

@@ -57,6 +57,10 @@ public class Config {
     private boolean signBsmsExports = false;
     private boolean preventSleep = false;
     private boolean verifyTransactions = true;
+    private boolean novaLightMode = false;
+    private String novaProofFiles;
+    private String novaVerifierFile;
+    private String utreexoServer;
     private Boolean connectToBroadcast;
     private Boolean connectToResolve;
     private Boolean suggestSendToMany;
@@ -390,6 +394,49 @@ public class Config {
 
     public void setVerifyTransactions(boolean verifyTransactions) {
         this.verifyTransactions = verifyTransactions;
+        flush();
+    }
+
+    /**
+     * Whether header verification on an Electrum server stands on a Nova proof of the header chain (see net.nova.NovaAnchor) rather than on the
+     * compiled-in checkpoints alone. Transaction verification is then mandatory.
+     */
+    public boolean isNovaLightMode() {
+        return novaLightMode;
+    }
+
+    public void setNovaLightMode(boolean novaLightMode) {
+        this.novaLightMode = novaLightMode;
+        flush();
+    }
+
+    /** The proof bundles to anchor on, separated by the path separator and chained in order; null for the proof bundled with this release. */
+    public String getNovaProofFiles() {
+        return novaProofFiles;
+    }
+
+    public void setNovaProofFiles(String novaProofFiles) {
+        this.novaProofFiles = novaProofFiles;
+        flush();
+    }
+
+    /** The btc-header-fold verifier binary; null to look for it in the Sparrow home directory. */
+    public String getNovaVerifierFile() {
+        return novaVerifierFile;
+    }
+
+    public void setNovaVerifierFile(String novaVerifierFile) {
+        this.novaVerifierFile = novaVerifierFile;
+        flush();
+    }
+
+    /** The JSON-RPC URL of a Utreexo node (Floresta or utreexod) to cross-reference the verified chain with; null for none. */
+    public String getUtreexoServer() {
+        return utreexoServer;
+    }
+
+    public void setUtreexoServer(String utreexoServer) {
+        this.utreexoServer = utreexoServer;
         flush();
     }
 

@@ -129,9 +129,34 @@ test {
     useJUnitPlatform {
         //Checkpoint verification needs the network and checks compiled in data rather than code, so it is a release checklist step
         excludeTags 'checkpoint'
+        //Nova checks that run the Rust verifier binary or reach a live server: see verifyNova
+        excludeTags 'nova-live'
     }
     jvmArgs = ["--enable-native-access=ALL-UNNAMED"]
     systemProperty 'sparrow.home', layout.buildDirectory.dir('test-home').get().asFile.absolutePath
+}
+
+tasks.register('verifyNova', Test) {
+    description = 'Runs the Nova light mode checks that need the btc-header-fold verifier (-PnovaVerifier=PATH) or a live testnet4 Electrum server'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'nova-live'
+    }
+    jvmArgs = ["--enable-native-access=ALL-UNNAMED"]
+    systemProperty 'sparrow.home', layout.buildDirectory.dir('test-home').get().asFile.absolutePath
+    if(project.hasProperty('novaVerifier')) {
+        systemProperty 'sparrow.nova.verifier', project.property('novaVerifier')
+    }
+    if(project.hasProperty('novaServer')) {
+        systemProperty 'sparrow.nova.server', project.property('novaServer')
+    }
+    outputs.upToDateWhen { false }
+    testLogging {
+        showStandardStreams = true
+        exceptionFormat = 'full'
+    }
 }
 
 tasks.register('verifyCheckpoint', Test) {

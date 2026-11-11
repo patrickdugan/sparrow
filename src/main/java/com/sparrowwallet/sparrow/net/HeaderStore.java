@@ -1,7 +1,6 @@
 package com.sparrowwallet.sparrow.net;
 
 import com.sparrowwallet.drongo.protocol.BlockHeader;
-import com.sparrowwallet.drongo.protocol.HeaderChainState;
 import com.sparrowwallet.drongo.protocol.HeaderCheckpoints;
 import com.sparrowwallet.drongo.protocol.ProtocolException;
 import com.sparrowwallet.drongo.protocol.Sha256Hash;
@@ -39,26 +38,37 @@ public class HeaderStore {
 
     private final File file;
     private final int startHeight;      //the height of the record at offset zero, being the header immediately above the last pin
-    private final HeaderCheckpoints checkpoints;
-    private HeaderChainState chainState;    //the live state at the store tip, rebuilt from the anchor whenever the file is truncated
+    private final ChainAnchor anchor;
+    private HeaderValidator chainState;    //the live state at the store tip, rebuilt from the anchor whenever the file is truncated
 
-    private HeaderStore(File file, HeaderCheckpoints checkpoints) {
+    private HeaderStore(File file, ChainAnchor anchor) {
         this.file = file;
-        this.startHeight = checkpoints.getMaxHeight() + 1;
-        this.checkpoints = checkpoints;
+        this.startHeight = anchor.getMaxHeight() + 1;
+        this.anchor = anchor;
     }
 
     /**
      * Loads (or creates) the store for the given checkpoints, fully re-verifying the chain from the pinned anchor.
      */
     public static synchronized HeaderStore load(HeaderCheckpoints checkpoints) throws IOException {
-        int startHeight = checkpoints.getMaxHeight() + 1;
-        File headersDir = Storage.getHeadersDir();
+        return load(ChainAnchor.of(checkpoints));
+    }
+
+    /**
+     * Loads (or creates) the store for the given anchor, fully re-verifying the chain from it. Anchors keep their stores in their own directories, so
+     * that switching between the compiled checkpoints and a Nova proof never reads one's headers as the other's.
+     */
+    public static synchronized HeaderStore load(ChainAnchor anchor) throws IOException {
+        int startHeight = anchor.getMaxHeight() + 1;
+        File headersDir = anchor.getStoreDir(Storage.getHeadersDir());
+        if(!headersDir.exists() && !Storage.createOwnerOnlyDirectory(headersDir)) {
+            throw new IOException("Could not create the block header store directory at " + headersDir.getAbsolutePath());
+        }
         deleteSupersededStores(headersDir, startHeight);
 
-        HeaderStore store = new HeaderStore(new File(headersDir, Integer.toString(startHeight)), checkpoints);
+        HeaderStore store = new HeaderStore(new File(headersDir, Integer.toString(startHeight)), anchor);
         if(!store.isAnchored()) {
-            log.warn("Discarding the block header store at " + store.file.getName() + ": it does not descend from the checkpoint at height " + checkpoints.getMaxHeight());
+            log.warn("Discarding the block header store at " + store.file.getName() + ": it does not descend from the anchor at height " + anchor.getMaxHeight());
             if(!store.file.delete()) {
                 //Only the clearer message is lost: the walk below refuses the first record and empties the file to the same end
                 log.debug("Could not delete the block header store at " + store.file.getAbsolutePath());
@@ -161,7 +171,7 @@ public class HeaderStore {
      */
     public synchronized Sha256Hash getHash(int height) throws IOException {
         if(height == startHeight - 1) {
-            return checkpoints.getHash(checkpoints.getMaxHeight());
+            return anchor.getHash(anchor.getMaxHeight());
         }
 
         BlockHeader header = getHeader(height);
@@ -174,6 +184,13 @@ public class HeaderStore {
      */
     public synchronized boolean isIntact() throws IOException {
         return file.length() == getOffset(chainState.getHeight() + 1);
+    }
+
+    /**
+     * The anchor this store's headers are validated from.
+     */
+    public ChainAnchor getAnchor() {
+        return anchor;
     }
 
     /**
@@ -206,12 +223,12 @@ public class HeaderStore {
      * A throwaway chain state re-walked from the anchor to the given height, on which a reorg candidate can be validated. A rolling state cannot be
      * rewound, so this walk is what a fork point costs.
      */
-    public synchronized HeaderChainState chainStateAt(int height) throws IOException {
+    public synchronized HeaderValidator chainStateAt(int height) throws IOException {
         if(height < startHeight - 1 || height > chainState.getHeight()) {
             throw new IllegalArgumentException("Height " + height + " is outside the store range " + (startHeight - 1) + " to " + chainState.getHeight());
         }
 
-        HeaderChainState state = walkTo(getOffset(height + 1));
+        HeaderValidator state = walkTo(getOffset(height + 1));
         if(state.getHeight() != height) {
             throw new VerificationException("The block header store could not be re-verified to height " + height + ", reaching only height " + state.getHeight());
         }
@@ -225,7 +242,7 @@ public class HeaderStore {
                 throw new IOException("Could not create the block header store at " + file.getAbsolutePath());
             }
 
-            chainState = checkpoints.newChainState();
+            chainState = anchor.newChainState();
             return;
         }
 
@@ -239,7 +256,7 @@ public class HeaderStore {
     }
 
     private void rebuild() throws IOException {
-        HeaderChainState state = walkTo(file.length());
+        HeaderValidator state = walkTo(file.length());
         long verifiedLength = getOffset(state.getHeight() + 1);
         if(file.length() > verifiedLength) {
             setLength(verifiedLength);
@@ -251,8 +268,8 @@ public class HeaderStore {
     /**
      * Re-verifies the records below the given offset from the pinned anchor, stopping at the first that does not extend the chain.
      */
-    private HeaderChainState walkTo(long endOffset) throws IOException {
-        HeaderChainState state = checkpoints.newChainState();
+    private HeaderValidator walkTo(long endOffset) throws IOException {
+        HeaderValidator state = anchor.newChainState();
         if(endOffset < HEADER_LENGTH) {
             return state;
         }
@@ -278,7 +295,7 @@ public class HeaderStore {
      */
     private boolean isAnchored() throws IOException {
         byte[] record = readRecord(0);
-        return record == null || new BlockHeader(record, 0).getPrevBlockHash().equals(checkpoints.getHash(checkpoints.getMaxHeight()));
+        return record == null || new BlockHeader(record, 0).getPrevBlockHash().equals(anchor.getHash(anchor.getMaxHeight()));
     }
 
     private byte[] readRecord(long offset) throws IOException {

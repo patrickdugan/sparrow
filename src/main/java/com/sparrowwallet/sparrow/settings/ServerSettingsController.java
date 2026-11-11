@@ -22,6 +22,7 @@ import com.sparrowwallet.sparrow.io.Config;
 import com.sparrowwallet.sparrow.io.Server;
 import com.sparrowwallet.sparrow.io.Storage;
 import com.sparrowwallet.sparrow.net.*;
+import com.sparrowwallet.sparrow.net.nova.NovaLightMode;
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
@@ -46,6 +47,7 @@ import tornadofx.control.Field;
 import tornadofx.control.Form;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.io.FileInputStream;
 import java.security.cert.CertificateFactory;
 import java.text.DateFormat;
@@ -157,6 +159,27 @@ public class ServerSettingsController extends SettingsDetailController {
     private TextField proxyPort;
 
     @FXML
+    private Form novaForm;
+
+    @FXML
+    private UnlabeledToggleSwitch novaLightMode;
+
+    @FXML
+    private TextField novaProofFiles;
+
+    @FXML
+    private Button novaProofFilesSelect;
+
+    @FXML
+    private TextField novaVerifierFile;
+
+    @FXML
+    private Button novaVerifierFileSelect;
+
+    @FXML
+    private TextField utreexoServer;
+
+    @FXML
     private Button testConnection;
 
     @FXML
@@ -195,6 +218,7 @@ public class ServerSettingsController extends SettingsDetailController {
         publicElectrumForm.managedProperty().bind(publicElectrumForm.visibleProperty());
         coreForm.managedProperty().bind(coreForm.visibleProperty());
         electrumForm.managedProperty().bind(electrumForm.visibleProperty());
+        novaForm.managedProperty().bind(novaForm.visibleProperty());
         //The results area is blank until a connection is tested, and an empty, unnamed Tab stop tells a screen reader user nothing
         testResults.focusTraversableProperty().bind(testResults.textProperty().isNotEmpty());
         serverTypeToggleGroup.selectedToggleProperty().addListener((observable, oldValue, newValue) -> {
@@ -204,6 +228,7 @@ public class ServerSettingsController extends SettingsDetailController {
                 publicElectrumForm.setVisible(serverType == ServerType.PUBLIC_ELECTRUM_SERVER);
                 coreForm.setVisible(serverType == ServerType.BITCOIN_CORE);
                 electrumForm.setVisible(serverType == ServerType.ELECTRUM_SERVER);
+                novaForm.setVisible(serverType != ServerType.BITCOIN_CORE && NovaLightMode.isSupported(Network.get()));
                 config.setServerType(serverType);
                 testConnection.setGraphic(getGlyph(FontAwesome5.Glyph.QUESTION_CIRCLE, ""));
                 testResults.clear();
@@ -417,6 +442,8 @@ public class ServerSettingsController extends SettingsDetailController {
                 electrumCertificate.setText(file.getAbsolutePath());
             }
         });
+
+        initializeNovaLightMode(config);
 
         useProxy.selectedProperty().addListener((observable, oldValue, newValue) -> {
             config.setUseProxy(newValue && config.getProxyServer() != null && !config.getProxyServer().isBlank());
@@ -641,8 +668,72 @@ public class ServerSettingsController extends SettingsDetailController {
         connectionService.start();
     }
 
+    /**
+     * Nova light mode verifies an Electrum server's headers from a proof of the header chain (see net.nova.NovaAnchor). It applies to the networks the
+     * proof circuits cover, and not to Bitcoin Core, which is the user's own node.
+     */
+    private void initializeNovaLightMode(Config config) {
+        novaForm.setVisible(config.getServerType() != ServerType.BITCOIN_CORE && NovaLightMode.isSupported(Network.get()));
+        novaLightMode.setSelected(config.isNovaLightMode());
+        novaProofFiles.setText(config.getNovaProofFiles() == null ? "" : config.getNovaProofFiles());
+        novaVerifierFile.setText(config.getNovaVerifierFile() == null ? "" : config.getNovaVerifierFile());
+        utreexoServer.setText(config.getUtreexoServer() == null ? "" : config.getUtreexoServer());
+        setNovaFieldsDisabled(!config.isNovaLightMode());
+
+        novaLightMode.selectedProperty().addListener((observable, oldValue, newValue) -> {
+            config.setNovaLightMode(newValue);
+            if(newValue && !config.isVerifyTransactions()) {
+                config.setVerifyTransactions(true);
+            }
+            setNovaFieldsDisabled(!newValue);
+            testResults.clear();
+            if(newValue && !Files.isRegularFile(NovaLightMode.getVerifierBinary())) {
+                testResults.setText("Nova light mode needs the btc-header-fold verifier, which was not found at " + NovaLightMode.getVerifierBinary());
+            }
+        });
+        novaProofFiles.textProperty().addListener((observable, oldValue, newValue) -> config.setNovaProofFiles(newValue == null || newValue.isBlank() ? null : newValue.trim()));
+        novaVerifierFile.textProperty().addListener((observable, oldValue, newValue) -> config.setNovaVerifierFile(newValue == null || newValue.isBlank() ? null : newValue.trim()));
+        utreexoServer.textProperty().addListener((observable, oldValue, newValue) -> config.setUtreexoServer(newValue == null || newValue.isBlank() ? null : newValue.trim()));
+
+        novaProofFilesSelect.setOnAction(event -> {
+            Stage window = new Stage();
+            FileChooser fileChooser = new FileChooser();
+            fileChooser.setTitle("Select Nova proof bundles");
+            fileChooser.getExtensionFilters().addAll(
+                    new FileChooser.ExtensionFilter("Nova proofs", "*.nhc1", "*.nht4"),
+                    new FileChooser.ExtensionFilter("All Files", OsType.getCurrent().equals(OsType.UNIX) ? "*" : "*.*")
+            );
+            AppServices.moveToActiveWindowScreen(window, 800, 450);
+            List<File> files = fileChooser.showOpenMultipleDialog(window);
+            if(files != null && !files.isEmpty()) {
+                novaProofFiles.setText(files.stream().map(File::getAbsolutePath).collect(Collectors.joining(File.pathSeparator)));
+            }
+        });
+        novaVerifierFileSelect.setOnAction(event -> {
+            Stage window = new Stage();
+            FileChooser fileChooser = new FileChooser();
+            fileChooser.setTitle("Select the btc-header-fold verifier");
+            AppServices.moveToActiveWindowScreen(window, 800, 450);
+            File file = fileChooser.showOpenDialog(window);
+            if(file != null) {
+                novaVerifierFile.setText(file.getAbsolutePath());
+            }
+        });
+    }
+
+    private void setNovaFieldsDisabled(boolean disabled) {
+        novaProofFiles.setDisable(disabled);
+        novaProofFilesSelect.setDisable(disabled);
+        novaVerifierFile.setDisable(disabled);
+        novaVerifierFileSelect.setDisable(disabled);
+        utreexoServer.setDisable(disabled);
+    }
+
     private void setFieldsEditable(boolean editable) {
         serverTypeToggleGroup.getToggles().forEach(toggle -> ((ToggleButton)toggle).setDisable(!editable));
+
+        novaLightMode.setDisable(!editable);
+        setNovaFieldsDisabled(!editable || !novaLightMode.isSelected());
 
         publicElectrumServer.setDisable(!editable);
         publicUseProxy.setDisable(!editable);

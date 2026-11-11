@@ -182,7 +182,34 @@
         </Fieldset>
     </Form>
 
-    <StackPane GridPane.columnIndex="0" GridPane.rowIndex="2">
+    <Form fx:id="novaForm" GridPane.columnIndex="0" GridPane.rowIndex="2">
+        <Fieldset inputGrow="SOMETIMES" text="Nova Light Mode">
+            <Field text="Verify Chain by Proof:">
+                <UnlabeledToggleSwitch fx:id="novaLightMode"/><HelpLabel helpText="Verify the server's block headers from a Nova folding proof of the header chain, rather than from the checkpoints compiled into Sparrow alone.\nThe proof's end state is rebuilt from the server's headers and every later header is checked under the full consensus header rules. Transaction verification becomes mandatory." />
+            </Field>
+            <Field text="Proof Files:" styleClass="label-button">
+                <TextField fx:id="novaProofFiles" promptText="Bundled proof for this network (or .nhc1/.nht4 files, chained in order)"/>
+                <Button accessibleText="Select Proof Files" fx:id="novaProofFilesSelect" maxWidth="35" minWidth="-Infinity" prefWidth="35">
+                    <graphic>
+                        <Glyph fontFamily="FontAwesome" icon="EDIT" fontSize="13" />
+                    </graphic>
+                </Button>
+            </Field>
+            <Field text="Verifier:" styleClass="label-button">
+                <TextField fx:id="novaVerifierFile" promptText="btc-header-fold verifier binary"/>
+                <Button accessibleText="Select Verifier" fx:id="novaVerifierFileSelect" maxWidth="35" minWidth="-Infinity" prefWidth="35">
+                    <graphic>
+                        <Glyph fontFamily="FontAwesome" icon="EDIT" fontSize="13" />
+                    </graphic>
+                </Button>
+            </Field>
+            <Field text="Utreexo Node:">
+                <TextField fx:id="utreexoServer" promptText="Optional JSON-RPC URL of a Floresta or utreexod node to cross-check, e.g. http://127.0.0.1:48332"/>
+            </Field>
+        </Fieldset>
+    </Form>
+
+    <StackPane GridPane.columnIndex="0" GridPane.rowIndex="3">
         <Button fx:id="testConnection" graphicTextGap="5" text="Test Connection">
             <graphic>
                 <Glyph fontFamily="FontAwesome" icon="QUESTION_CIRCLE" prefWidth="13" />
@@ -195,7 +222,7 @@
         </Button>
     </StackPane>
 
-    <StackPane GridPane.columnIndex="0" GridPane.rowIndex="3">
+    <StackPane GridPane.columnIndex="0" GridPane.rowIndex="4">
         <padding>
             <Insets top="10.0" bottom="20.0"/>
         </padding>

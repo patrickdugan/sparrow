@@ -207,6 +207,9 @@ public class AppController implements Initializable {
     private MenuItem sweepPrivateKey;
 
     @FXML
+    private MenuItem pqsbVault;
+
+    @FXML
     private MenuItem showPayNym;
 
     @FXML
@@ -1586,6 +1589,19 @@ public class AppController implements Initializable {
         }
 
         PrivateKeySweepDialog dialog = new PrivateKeySweepDialog(wallet);
+        dialog.initOwner(rootStack.getScene().getWindow());
+        Optional<Transaction> optTransaction = dialog.showAndWait();
+        optTransaction.ifPresent(transaction -> addTransactionTab(null, null, transaction));
+    }
+
+    public void showPqsbVault(ActionEvent event) {
+        Wallet wallet = null;
+        WalletForm selectedWalletForm = getSelectedWalletForm();
+        if(selectedWalletForm != null && selectedWalletForm.getWallet().isValid() && !selectedWalletForm.isLocked()) {
+            wallet = selectedWalletForm.getWallet();
+        }
+
+        PqsbVaultDialog dialog = new PqsbVaultDialog(wallet);
         dialog.initOwner(rootStack.getScene().getWindow());
         Optional<Transaction> optTransaction = dialog.showAndWait();
         optTransaction.ifPresent(transaction -> addTransactionTab(null, null, transaction));

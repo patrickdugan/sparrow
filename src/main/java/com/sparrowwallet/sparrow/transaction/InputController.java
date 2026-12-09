@@ -4,6 +4,7 @@ import com.google.common.eventbus.Subscribe;
 import com.sparrowwallet.drongo.KeyDerivation;
 import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.crypto.ECKey;
+import com.sparrowwallet.drongo.pqsb.PqsbVerifier;
 import com.sparrowwallet.drongo.protocol.*;
 import com.sparrowwallet.drongo.psbt.PSBTInput;
 import com.sparrowwallet.drongo.wallet.BlockTransaction;
@@ -369,6 +370,29 @@ public class InputController extends TransactionFormController implements Initia
 
     private void updateSignatures(PSBTInput psbtInput) {
         signatures.setText("Unknown");
+
+        TransactionInput txInput = inputForm.getTransactionInput();
+        TransactionWitness activeWitness = txInput.hasWitness() ? txInput.getWitness()
+                : (psbtInput != null ? psbtInput.getFinalScriptWitness() : null);
+        Script pqsbWitnessScript = activeWitness != null ? activeWitness.getWitnessScript()
+                : (psbtInput != null ? psbtInput.getWitnessScript() : null);
+        if(pqsbWitnessScript != null) {
+            var pqsbInfo = PqsbVerifier.inspectWitnessScript(pqsbWitnessScript);
+            if(pqsbInfo.isPresent()) {
+                TransactionOutput prevOut = psbtInput != null ? psbtInput.getUtxo() : inputForm.getReferencedTransactionOutput();
+                if(activeWitness != null && prevOut != null) {
+                    PqsbVerifier.VerificationResult ver = PqsbVerifier.verifySpend(inputForm.getTransaction(), txInput.getIndex(), prevOut.getValue(), activeWitness);
+                    String status = ver.valid()
+                            ? (ver.standard() ? "Verified" : "Verified (non-standard)")
+                            : ("Invalid: " + ver.failureReason());
+                    signatures.setText(pqsbInfo.get().getSummary() + " — " + status);
+                } else {
+                    signatures.setText(pqsbInfo.get().getSummary());
+                }
+                return;
+            }
+        }
+
         if(inputForm.getPsbtInput() != null) {
             int reqSigs = -1;
             if(psbtInput.getUtxo() != null && psbtInput.getSigningScript() != null) {
@@ -563,6 +587,7 @@ public class InputController extends TransactionFormController implements Initia
             updateOutpoint(event.getInputTransactions());
             if(inputForm.getPsbt() == null) {
                 updateSpends(event.getInputTransactions());
+                updateSignatures(null);
             }
         }
     }

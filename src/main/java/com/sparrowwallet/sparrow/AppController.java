@@ -210,6 +210,9 @@ public class AppController implements Initializable {
     private MenuItem pqsbVault;
 
     @FXML
+    private MenuItem shrincsVmVault;
+
+    @FXML
     private MenuItem showPayNym;
 
     @FXML
@@ -1605,6 +1608,25 @@ public class AppController implements Initializable {
         dialog.initOwner(rootStack.getScene().getWindow());
         Optional<Transaction> optTransaction = dialog.showAndWait();
         optTransaction.ifPresent(transaction -> addTransactionTab(null, null, transaction));
+    }
+
+    public void showShrincsVmVault(ActionEvent event) {
+        Wallet wallet = null;
+        WalletForm selectedWalletForm = getSelectedWalletForm();
+        if(selectedWalletForm != null && selectedWalletForm.getWallet().isValid() && !selectedWalletForm.isLocked()) {
+            wallet = selectedWalletForm.getWallet();
+        }
+
+        ShrincsVmVaultDialog dialog = new ShrincsVmVaultDialog(wallet);
+        dialog.initOwner(rootStack.getScene().getWindow());
+        Optional<com.sparrowwallet.drongo.psbt.PSBT> optPsbt = dialog.showAndWait();
+        optPsbt.ifPresent(psbt -> {
+            try {
+                addTransactionTab(null, null, psbt.serialize(), psbt);
+            } catch(Exception e) {
+                AppServices.showErrorDialog("Error opening SHRINCS PSBT", e.getMessage());
+            }
+        });
     }
 
     public void showPayNym(ActionEvent event) {

@@ -5,6 +5,7 @@ import com.sparrowwallet.drongo.KeyDerivation;
 import com.sparrowwallet.drongo.address.Address;
 import com.sparrowwallet.drongo.crypto.ECKey;
 import com.sparrowwallet.drongo.pqsb.PqsbVerifier;
+import com.sparrowwallet.drongo.shrincs.ShrincsPsbtFields;
 import com.sparrowwallet.drongo.protocol.*;
 import com.sparrowwallet.drongo.psbt.PSBTInput;
 import com.sparrowwallet.drongo.wallet.BlockTransaction;
@@ -389,6 +390,15 @@ public class InputController extends TransactionFormController implements Initia
                 } else {
                     signatures.setText(pqsbInfo.get().getSummary());
                 }
+                return;
+            }
+        }
+
+        if(psbtInput != null && ShrincsPsbtFields.hasShrincsFields(psbtInput)) {
+            ShrincsPsbtFields.VerificationResult ver = ShrincsPsbtFields.verifyPsbtInput(inputForm.getPsbt(), psbtInput);
+            if(ver.info() != null) {
+                String status = ver.valid() ? "Verified" : ("Invalid: " + ver.failureReason());
+                signatures.setText(ver.info().getSummary() + " (" + status + ")");
                 return;
             }
         }

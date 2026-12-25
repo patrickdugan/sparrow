@@ -165,6 +165,7 @@
                     <MenuItem fx:id="sendToMany" mnemonicParsing="false" text="Send To Many" onAction="#sendToMany"/>
                     <MenuItem fx:id="sweepPrivateKey" mnemonicParsing="false" text="Sweep Private Key" onAction="#sweepPrivateKey"/>
                     <MenuItem fx:id="pqsbVault" mnemonicParsing="false" text="Espresso PQSB Vault" onAction="#showPqsbVault"/>
+                    <MenuItem fx:id="shrincsVmVault" mnemonicParsing="false" text="Stateful SHRINCS VM Vault" onAction="#showShrincsVmVault"/>
                     <SeparatorMenuItem />
                     <MenuItem fx:id="showPayNym" mnemonicParsing="false" text="Show PayNym" onAction="#showPayNym"/>
                     <SeparatorMenuItem />
